@@ -56,7 +56,7 @@ export default function Home() {
 
         if (!res.ok) {
           const errData = await res.json().catch(() => ({}));
-          throw new Error(errData.error ?? `Server error ${res.status}`);
+          throw new Error(errData.details ?? errData.error ?? `Server error ${res.status}`);
         }
 
         const data = await res.json();
@@ -66,6 +66,7 @@ export default function Home() {
           role: "assistant",
           content: data.content,
           graphDataList: data.graphDataList ?? [],
+          toolCalls: data.toolCalls ?? [],
           timestamp: new Date(),
         };
 
@@ -99,7 +100,7 @@ export default function Home() {
         <div>
           <h1 className="text-base font-semibold text-slate-100">QuadBot</h1>
           <p className="text-xs text-slate-400">
-            Quadratic Agent &middot; NVIDIA NIM Kimi &middot; LangSmith
+            Quadratic Agent &middot; NVIDIA NIM
           </p>
         </div>
         <div className="ml-auto flex items-center gap-1.5">

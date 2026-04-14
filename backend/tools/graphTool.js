@@ -1,86 +1,62 @@
-import { DynamicStructuredTool } from "@langchain/core/tools";
-import { z } from "zod";
-
-const curveSchema = z.object({
-  a: z.number().describe("x² coefficient"),
-  b: z.number().describe("x coefficient"),
-  c: z.number().describe("constant term"),
-  label: z.string().optional().describe("Label for this curve in the graph legend"),
-  color: z.string().optional().describe("CSS color string for this curve"),
-});
-
-/**
- * Generates graph data (x/y arrays) for one or more quadratic curves.
- * The frontend reads this JSON and renders it via Plotly.
- */
-export const graphQuadraticsTool = new DynamicStructuredTool({
+export const graphQuadraticsTool = {
   name: "graph_quadratics",
   description:
-    "Generate graph data for one or more quadratic curves y = ax² + bx + c. " +
-    "Returns arrays of x and y values that the frontend will render as a Plotly chart. " +
-    "Always call this tool when the user wants to see a graph or plot. " +
-    "You can pass multiple curves to compare them on the same graph.",
-  schema: z.object({
-    curves: z
-      .array(curveSchema)
-      .min(1)
-      .max(6)
-      .describe("Array of quadratic curves to graph"),
-    xMin: z
-      .number()
-      .optional()
-      .default(-10)
-      .describe("Minimum x value for the graph range"),
-    xMax: z
-      .number()
-      .optional()
-      .default(10)
-      .describe("Maximum x value for the graph range"),
-    points: z
-      .number()
-      .optional()
-      .default(300)
-      .describe("Number of sample points (higher = smoother curve)"),
-    showVertices: z
-      .boolean()
-      .optional()
-      .default(true)
-      .describe("Whether to highlight the vertex of each parabola"),
-    showRoots: z
-      .boolean()
-      .optional()
-      .default(true)
-      .describe("Whether to highlight real roots (x-intercepts) on the graph"),
-    showIntersections: z
-      .boolean()
-      .optional()
-      .default(false)
-      .describe("Whether to highlight intersection points between curves"),
-  }),
-  func: async ({
+    "Generate graph data for one or more quadratic curves y = ax^2 + bx + c. Always call this tool when the user wants to see a graph or plot.",
+  parameters: {
+    type: "object",
+    additionalProperties: false,
+    properties: {
+      curves: {
+        type: "array",
+        description: "Array of quadratic curves to graph",
+        minItems: 1,
+        maxItems: 6,
+        items: {
+          type: "object",
+          additionalProperties: false,
+          properties: {
+            a: { type: "number", description: "x^2 coefficient" },
+            b: { type: "number", description: "x coefficient" },
+            c: { type: "number", description: "constant term" },
+            label: { type: ["string", "null"], description: "Legend label" },
+            color: { type: ["string", "null"], description: "CSS color string" },
+          },
+          required: ["a", "b", "c"],
+        },
+      },
+      xMin: { type: "number", description: "Minimum x value for the graph range", default: -10 },
+      xMax: { type: "number", description: "Maximum x value for the graph range", default: 10 },
+      points: {
+        type: "number",
+        description: "Number of sample points along x (capped at 100; default ~72 is enough for smooth curves)",
+        default: 72,
+      },
+      showVertices: { type: "boolean", description: "Whether to highlight vertices", default: true },
+      showRoots: { type: "boolean", description: "Whether to highlight real roots", default: true },
+      showIntersections: { type: "boolean", description: "Whether to highlight intersections", default: false },
+    },
+    required: ["curves"],
+  },
+  async execute({
     curves,
     xMin = -10,
     xMax = 10,
-    points = 300,
+    points: rawPoints = 72,
     showVertices = true,
     showRoots = true,
     showIntersections = false,
-  }) => {
-    const defaultColors = [
-      "#6366f1", "#f43f5e", "#10b981", "#f59e0b", "#06b6d4", "#8b5cf6",
-    ];
-
+  }) {
+    const points = Math.min(100, Math.max(2, Math.round(Number(rawPoints) || 72)));
+    const defaultColors = ["#6366f1", "#f43f5e", "#10b981", "#f59e0b", "#06b6d4", "#8b5cf6"];
     const step = (xMax - xMin) / (points - 1);
     const traces = [];
 
-    curves.forEach((curve, idx) => {
+    curves.forEach((curve, index) => {
       const { a, b, c } = curve;
-      const label = curve.label ?? `y = ${a}x² ${b >= 0 ? "+" : ""}${b}x ${c >= 0 ? "+" : ""}${c}`;
-      const color = curve.color ?? defaultColors[idx % defaultColors.length];
-
-      // Main curve
-      const xs = Array.from({ length: points }, (_, i) => +(xMin + i * step).toFixed(6));
-      const ys = xs.map((x) => +(a * x * x + b * x + c).toFixed(6));
+      const label = curve.label ?? `y = ${a}x^2 ${b >= 0 ? "+" : ""}${b}x ${c >= 0 ? "+" : ""}${c}`;
+      const color = curve.color ?? defaultColors[index % defaultColors.length];
+      const xs = Array.from({ length: points }, (_, pointIndex) => +(xMin + pointIndex * step).toFixed(4));
+      const ys = xs.map((x) => +(a * x * x + b * x + c).toFixed(4));
 
       traces.push({
         type: "scatter",
@@ -91,7 +67,7 @@ export const graphQuadraticsTool = new DynamicStructuredTool({
         line: { color, width: 2.5 },
       });
 
-      if (showVertices) {
+      if (showVertices && a !== 0) {
         const vx = -b / (2 * a);
         const vy = c - (b * b) / (4 * a);
         if (vx >= xMin && vx <= xMax) {
@@ -109,14 +85,15 @@ export const graphQuadraticsTool = new DynamicStructuredTool({
         }
       }
 
-      if (showRoots) {
-        const disc = b * b - 4 * a * c;
-        if (disc >= 0) {
-          const sqrtD = Math.sqrt(disc);
-          const rootXs = disc === 0
-            ? [-b / (2 * a)]
-            : [(-b + sqrtD) / (2 * a), (-b - sqrtD) / (2 * a)];
-          const visibleRoots = rootXs.filter((x) => x >= xMin && x <= xMax);
+      if (showRoots && a !== 0) {
+        const discriminant = b * b - 4 * a * c;
+        if (discriminant >= 0) {
+          const sqrtD = Math.sqrt(discriminant);
+          const roots =
+            discriminant === 0
+              ? [-b / (2 * a)]
+              : [(-b + sqrtD) / (2 * a), (-b - sqrtD) / (2 * a)];
+          const visibleRoots = roots.filter((x) => x >= xMin && x <= xMax);
           if (visibleRoots.length > 0) {
             traces.push({
               type: "scatter",
@@ -134,38 +111,40 @@ export const graphQuadraticsTool = new DynamicStructuredTool({
       }
     });
 
-    // Intersection points between first two curves if requested
     if (showIntersections && curves.length >= 2) {
       const { a: a1, b: b1, c: c1 } = curves[0];
       const { a: a2, b: b2, c: c2 } = curves[1];
-      const A = a1 - a2, B = b1 - b2, C = c1 - c2;
+      const A = a1 - a2;
+      const B = b1 - b2;
+      const C = c1 - c2;
 
-      let ixs = [];
+      let intersections = [];
       if (Math.abs(A) < 1e-12) {
         if (Math.abs(B) >= 1e-12) {
           const x = -C / B;
-          ixs = [{ x, y: a1 * x * x + b1 * x + c1 }];
+          intersections = [{ x, y: a1 * x * x + b1 * x + c1 }];
         }
       } else {
-        const disc = B * B - 4 * A * C;
-        if (disc >= 0) {
-          const sqrtD = Math.sqrt(disc);
-          const xs = disc === 0
-            ? [-B / (2 * A)]
-            : [(-B + sqrtD) / (2 * A), (-B - sqrtD) / (2 * A)];
-          ixs = xs.map((x) => ({ x, y: a1 * x * x + b1 * x + c1 }));
+        const discriminant = B * B - 4 * A * C;
+        if (discriminant >= 0) {
+          const sqrtD = Math.sqrt(discriminant);
+          const xs =
+            discriminant === 0
+              ? [-B / (2 * A)]
+              : [(-B + sqrtD) / (2 * A), (-B - sqrtD) / (2 * A)];
+          intersections = xs.map((x) => ({ x, y: a1 * x * x + b1 * x + c1 }));
         }
       }
 
-      const visibleIx = ixs.filter((p) => p.x >= xMin && p.x <= xMax);
-      if (visibleIx.length > 0) {
+      const visibleIntersections = intersections.filter((point) => point.x >= xMin && point.x <= xMax);
+      if (visibleIntersections.length > 0) {
         traces.push({
           type: "scatter",
           mode: "markers+text",
           name: "Intersections",
-          x: visibleIx.map((p) => +p.x.toFixed(6)),
-          y: visibleIx.map((p) => +p.y.toFixed(6)),
-          text: visibleIx.map((p) => `(${p.x.toFixed(2)}, ${p.y.toFixed(2)})`),
+          x: visibleIntersections.map((point) => +point.x.toFixed(6)),
+          y: visibleIntersections.map((point) => +point.y.toFixed(6)),
+          text: visibleIntersections.map((point) => `(${point.x.toFixed(2)}, ${point.y.toFixed(2)})`),
           textposition: "top center",
           marker: { color: "#ffffff", size: 12, symbol: "star", line: { width: 2, color: "#facc15" } },
           showlegend: true,
@@ -173,7 +152,6 @@ export const graphQuadraticsTool = new DynamicStructuredTool({
       }
     }
 
-    // Add x-axis reference line
     traces.push({
       type: "scatter",
       mode: "lines",
@@ -208,7 +186,7 @@ export const graphQuadraticsTool = new DynamicStructuredTool({
 
     return JSON.stringify({
       graphData: { traces, layout },
-      summary: `Generated graph for ${curves.length} curve(s) over x ∈ [${xMin}, ${xMax}]`,
+      summary: `Generated graph for ${curves.length} curve(s), x ∈ [${xMin}, ${xMax}], ${points} points/curve`,
     });
   },
-});
+};

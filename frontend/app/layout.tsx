@@ -3,7 +3,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: "QuadBot — Quadratic Equation Agent",
-  description: "AI-powered quadratic equation solver and grapher using NVIDIA NIM Kimi + LangSmith",
+  description: "AI-powered quadratic equation solver and grapher using NVIDIA NIM",
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

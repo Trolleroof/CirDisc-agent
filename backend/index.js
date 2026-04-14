@@ -18,18 +18,12 @@ if (missing.length) {
   process.exit(1);
 }
 
-// Warn about optional but recommended vars
-if (!process.env.LANGSMITH_API_KEY) {
-  console.warn("[startup] LANGSMITH_API_KEY not set — LangSmith tracing disabled.");
-}
-
 // Create the agent once at startup (reused across requests)
 let agent;
 try {
   agent = createQuadraticAgent();
   console.log("[startup] Quadratic agent initialized.");
-  console.log(`[startup] Model: ${process.env.NVIDIA_MODEL ?? "moonshotai/kimi-k1.5"}`);
-  console.log(`[startup] LangSmith tracing: ${process.env.LANGCHAIN_TRACING_V2 === "true" ? "enabled" : "disabled"}`);
+  console.log(`[startup] Model: ${process.env.NVIDIA_MODEL ?? "moonshotai/kimi-k2.5"}`);
 } catch (err) {
   console.error("[startup] Failed to create agent:", err.message);
   process.exit(1);
@@ -38,7 +32,7 @@ try {
 /**
  * POST /api/chat
  * Body: { message: string, sessionId?: string }
- * Response: { content: string, graphDataList: PlotlyData[] }
+ * Response: { content: string, graphDataList: PlotlyData[], toolCalls: ToolCall[] }
  */
 app.post("/api/chat", async (req, res) => {
   const { message, sessionId } = req.body;
@@ -52,15 +46,22 @@ app.post("/api/chat", async (req, res) => {
   console.log(`[chat] session=${sid} message="${message.slice(0, 80)}..."`);
 
   try {
-    const { content, graphDataList } = await runAgent(agent, message.trim(), sid);
+    const { content, graphDataList, toolCalls } = await runAgent(agent, message.trim(), sid);
     const elapsed = Date.now() - start;
-    console.log(`[chat] session=${sid} done in ${elapsed}ms, graphs=${graphDataList.length}`);
-    return res.json({ content, graphDataList });
+    console.log(
+      `[chat] session=${sid} done in ${elapsed}ms, graphs=${graphDataList.length}, tools=${toolCalls.length}`
+    );
+    return res.json({ content, graphDataList, toolCalls });
   } catch (err) {
     console.error(`[chat] session=${sid} error:`, err.message);
+    let details = process.env.NODE_ENV !== "production" ? err.message : undefined;
+    if (details && /404|model not found|page not found/i.test(String(details))) {
+      details +=
+        " — Confirm NVIDIA_MODEL matches a model your key can use (default: moonshotai/kimi-k2.5). List: GET https://integrate.api.nvidia.com/v1/models";
+    }
     return res.status(500).json({
       error: "Agent error",
-      details: process.env.NODE_ENV !== "production" ? err.message : undefined,
+      details,
     });
   }
 });
@@ -71,8 +72,7 @@ app.post("/api/chat", async (req, res) => {
 app.get("/api/health", (_req, res) => {
   res.json({
     status: "ok",
-    model: process.env.NVIDIA_MODEL ?? "moonshotai/kimi-k1.5",
-    langsmithTracing: process.env.LANGCHAIN_TRACING_V2 === "true",
+    model: process.env.NVIDIA_MODEL ?? "moonshotai/kimi-k2.5",
     timestamp: new Date().toISOString(),
   });
 });
